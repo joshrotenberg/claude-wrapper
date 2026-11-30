@@ -323,6 +323,7 @@
 pub mod artifacts;
 pub mod auth;
 pub mod budget;
+mod child_process;
 /// Per-subcommand builders and the [`command::ClaudeCommand`] trait.
 pub mod command;
 pub mod commands;

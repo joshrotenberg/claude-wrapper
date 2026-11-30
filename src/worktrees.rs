@@ -41,7 +41,6 @@
 //! ```
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 
@@ -79,8 +78,10 @@ impl WorktreeRoot {
     /// parses the output. The first entry is the main worktree.
     /// Errors if `git` isn't on PATH, the path isn't a git repo, or
     /// the porcelain output is malformed.
+    /// The child uses the same inherited-descriptor handling as other
+    /// subprocesses. See the [process documentation](crate::exec).
     pub fn list(&self) -> Result<Vec<Worktree>> {
-        let output = Command::new("git")
+        let output = crate::child_process::command("git")
             .arg("-C")
             .arg(&self.repo_path)
             .arg("worktree")

@@ -12,8 +12,6 @@ use std::time::Duration;
 
 #[cfg(all(feature = "json", feature = "async"))]
 use tokio::io::{AsyncBufReadExt, BufReader};
-#[cfg(all(feature = "json", feature = "async"))]
-use tokio::process::Command;
 #[cfg(feature = "json")]
 use tracing::debug;
 #[cfg(all(feature = "json", feature = "sync"))]
@@ -438,7 +436,7 @@ where
         "streaming claude command"
     );
 
-    let mut cmd = Command::new(&claude.binary);
+    let mut cmd = crate::child_process::async_command(&claude.binary);
     cmd.args(&command_args)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -799,7 +797,7 @@ pub fn stream_query_sync<F>(
 where
     F: FnMut(StreamEvent),
 {
-    use std::process::{Command as StdCommand, Stdio};
+    use std::process::Stdio;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
@@ -819,7 +817,7 @@ where
         "streaming claude command (sync)"
     );
 
-    let mut cmd_builder = StdCommand::new(&claude.binary);
+    let mut cmd_builder = crate::child_process::command(&claude.binary);
     cmd_builder
         .args(&command_args)
         .stdin(Stdio::null())

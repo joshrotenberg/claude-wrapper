@@ -21,6 +21,8 @@
 #       (e.g. that dropping an in-flight future kills it).
 #   FAKE_CLAUDE_STDIN_CAPTURE_FILE - if set, copy stdin to this file before
 #       emitting output.
+#   FAKE_CLAUDE_PROBE_FD - if set, report whether this inherited pipe writer
+#       is open. In duplex mode, wait for the first prompt before replying.
 #   FAKE_CLAUDE_ENV_CAPTURE_FILE - if set, write the complete exported child
 #       environment there before any delay or output.
 #   FAKE_CLAUDE_ARGV_CAPTURE_FILE - if set, write NUL-separated arguments
@@ -123,6 +125,7 @@ fi
 
 # Parse --output-format value and detect --fork-session from args
 OUTPUT_FORMAT=""
+INPUT_FORMAT=""
 FORK_SESSION=false
 args=("$@")
 for i in "${!args[@]}"; do
@@ -132,10 +135,26 @@ for i in "${!args[@]}"; do
     if [[ "${args[$i]}" == --output-format=* ]]; then
         OUTPUT_FORMAT="${args[$i]#--output-format=}"
     fi
+    if [[ "${args[$i]}" == "--input-format" ]]; then
+        INPUT_FORMAT="${args[$((i+1))]}"
+    fi
     if [[ "${args[$i]}" == "--fork-session" ]]; then
         FORK_SESSION=true
     fi
 done
+
+if [[ -n "${FAKE_CLAUDE_PROBE_FD:-}" ]]; then
+    if { : >&"$FAKE_CLAUDE_PROBE_FD"; } 2>/dev/null; then
+        OUTPUT=fd-open
+    else
+        OUTPUT=fd-closed
+    fi
+    if [[ "$INPUT_FORMAT" == "stream-json" ]]; then
+        IFS= read -r prompt || exit 1
+    else
+        cat >/dev/null
+    fi
+fi
 
 # Override session ID when --fork-session is present.
 if [[ "$FORK_SESSION" == "true" && -n "$FAKE_CLAUDE_FORKED_SESSION_ID" ]]; then

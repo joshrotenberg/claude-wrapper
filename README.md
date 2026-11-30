@@ -120,6 +120,21 @@ let claude = Claude::builder()
 - `cli_version()` / `cli_version_sync()` -- parsed `CliVersion`
 - `check_version()` / `check_version_sync()` -- assert a minimum version
 
+### Inherited file descriptors
+
+On macOS and iOS, the wrapper uses fork and exec and marks inherited file
+descriptors close-on-exec in the child before exec. Rust creates pipes and sets
+their close-on-exec flags in separate calls on these targets. The hook prevents
+one wrapper child from keeping another child's pipe open across exec and
+delaying EOF.
+
+The scan covers descriptors from 3 up to the lower of the soft open-file limit
+and 65,536, exclusive. A descriptor in that range is excluded even if the
+embedding program deliberately made it inheritable. Descriptors at or above
+the bound can still be inherited. Children the embedding program starts
+directly are outside this coverage. Spawn behavior on other targets is
+unchanged.
+
 ### Awaited cancellation
 
 `QueryCommand::execute_cancellable` and `execute_json_cancellable` accept any
