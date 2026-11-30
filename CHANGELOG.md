@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.14.12] - 2026-11-30
+
+### Bug Fixes
+
+- Mark inherited descriptors close-on-exec in the child on macOS and iOS 
+
+
+
 ## [0.14.11] - 2026-11-09
 
 ### Bug Fixes
