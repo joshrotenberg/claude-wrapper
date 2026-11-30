@@ -8,6 +8,19 @@
 //! [`from_command_failure`](crate::error::Error::from_command_failure).
 //! Both the async (tokio) and blocking (`sync` feature) paths live here.
 //!
+//! On macOS and iOS, the wrapper uses fork and exec and marks inherited
+//! descriptors close-on-exec in the child before exec. Rust creates pipes and
+//! sets close-on-exec in separate calls on these targets. Marking the
+//! descriptors prevents one wrapper child from holding another child's pipe
+//! open across exec and delaying EOF.
+//!
+//! The scan covers descriptors from 3 up to the lower of the soft open-file
+//! limit and 65,536, exclusive. It also excludes descriptors in that range
+//! that the embedding program deliberately made inheritable. Descriptors at
+//! or above the bound can still be inherited. Children started directly by
+//! the embedding program are outside this coverage. Spawn behavior on other
+//! targets is unchanged.
+//!
 //! By default every spawn places the child in its own Unix process group,
 //! and every async spawn sets `kill_on_drop(true)`. Dropping an in-flight
 //! future SIGKILLs that group. Awaited cancellation and timeouts can first
@@ -811,7 +824,7 @@ async fn run_stdin_with_stop(
     } = policy;
     use tokio::io::AsyncWriteExt;
 
-    let mut cmd = Command::new(binary);
+    let mut cmd = crate::child_process::async_command(binary);
     cmd.args(args);
     cmd.stdin(std::process::Stdio::piped());
     cmd.stdout(std::process::Stdio::piped());
@@ -1077,7 +1090,7 @@ async fn run_with_stop(
         die_with_parent,
         on_spawn,
     } = policy;
-    let mut cmd = Command::new(binary);
+    let mut cmd = crate::child_process::async_command(binary);
     cmd.args(args);
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::piped());
@@ -1501,9 +1514,9 @@ fn run_with_deadline_stdin_sync(
         on_spawn,
     } = policy;
     use std::io::Write;
-    use std::process::{Command as StdCommand, Stdio};
+    use std::process::Stdio;
 
-    let mut cmd = StdCommand::new(binary);
+    let mut cmd = crate::child_process::command(binary);
     cmd.args(args);
     cmd.stdin(Stdio::piped());
     cmd.stdout(Stdio::piped());
@@ -1675,9 +1688,9 @@ fn run_with_deadline_sync(
         die_with_parent,
         on_spawn,
     } = policy;
-    use std::process::{Command as StdCommand, Stdio};
+    use std::process::Stdio;
 
-    let mut cmd = StdCommand::new(binary);
+    let mut cmd = crate::child_process::command(binary);
     cmd.args(args);
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());

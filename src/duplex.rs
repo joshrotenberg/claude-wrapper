@@ -266,7 +266,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -1449,7 +1449,7 @@ impl DuplexSession {
             "spawning duplex claude session"
         );
 
-        let mut cmd = Command::new(&claude.binary);
+        let mut cmd = crate::child_process::async_command(&claude.binary);
         cmd.args(&command_args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
