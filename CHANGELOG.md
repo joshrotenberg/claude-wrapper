@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.14.13] - 2026-11-30
+
+### Features
+
+- Remove individual inherited environment variables from the child 
+
+
+
 ## [0.14.12] - 2026-11-30
 
 ### Bug Fixes
