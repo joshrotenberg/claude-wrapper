@@ -23,8 +23,8 @@
 #       emitting output.
 #   FAKE_CLAUDE_PROBE_FD - if set, report whether this inherited pipe writer
 #       is open. In duplex mode, wait for the first prompt before replying.
-#   FAKE_CLAUDE_ENV_CAPTURE_FILE - if set, write the complete exported child
-#       environment there before any delay or output.
+#   FAKE_CLAUDE_ENV_CAPTURE_FILE - if set, write the results of the environment
+#       checks there before any delay or output.
 #   FAKE_CLAUDE_ARGV_CAPTURE_FILE - if set, write NUL-separated arguments
 #       there before any delay or output, preserving empty arguments.
 #   FAKE_CLAUDE_FAIL_ONCE_FILE - if set, create this marker and exit 75 on
@@ -87,7 +87,9 @@ fi
 # Capture the actual child environment before the test-only controls below
 # can exit. This lets tests verify both successful and retried spawn attempts.
 if [[ -n "${FAKE_CLAUDE_ENV_CAPTURE_FILE:-}" ]]; then
-    env > "$FAKE_CLAUDE_ENV_CAPTURE_FILE"
+    explicit=
+    if [[ "${WRAPPER_EXPLICIT:-}" == present ]]; then explicit=present; fi
+    printf 'home=%s removed=%s explicit=%s\n' "${HOME+set}" "${WRAPPER_REMOVED+set}" "$explicit" > "$FAKE_CLAUDE_ENV_CAPTURE_FILE"
 fi
 
 if [[ -n "${FAKE_CLAUDE_ARGV_CAPTURE_FILE:-}" ]]; then

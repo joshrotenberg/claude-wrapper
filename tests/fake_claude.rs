@@ -32,6 +32,9 @@ fn env_capture_builder(capture_path: &Path) -> claude_wrapper::ClaudeBuilder {
             capture_path.to_string_lossy(),
         )
         .env("FAKE_CLAUDE_OUTPUT", "environment captured")
+        .env("WRAPPER_REMOVED", "discard")
+        .env_remove("WRAPPER_REMOVED")
+        .env_remove("WRAPPER_EXPLICIT")
         .env("WRAPPER_EXPLICIT", "present")
 }
 
@@ -41,38 +44,16 @@ fn env_capture_client(capture_path: &Path) -> Claude {
         .expect("failed to build cleared Claude client")
 }
 
-fn captured_env(path: &Path) -> std::collections::HashMap<String, String> {
-    std::fs::read_to_string(path)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
-        .lines()
-        .filter_map(|line| {
-            line.split_once('=')
-                .map(|(key, value)| (key.to_string(), value.to_string()))
-        })
-        .collect()
-}
-
 fn assert_cleared_environment(path: &Path) {
-    let env = captured_env(path);
-    let mut keys: Vec<_> = env.keys().cloned().collect();
-    keys.sort();
     assert_eq!(
-        env.get("WRAPPER_EXPLICIT").map(String::as_str),
-        Some("present")
-    );
-    assert!(
-        !env.contains_key("HOME"),
-        "cleared child unexpectedly inherited HOME; exported keys: {keys:?}"
+        std::fs::read_to_string(path).expect("environment probe"),
+        "home= removed= explicit=present\n"
     );
 }
 
 async fn wait_for_capture(path: &Path) {
     for _ in 0..100 {
-        if std::fs::read_to_string(path).is_ok_and(|contents| {
-            contents
-                .lines()
-                .any(|line| line == "WRAPPER_EXPLICIT=present")
-        }) {
+        if std::fs::read_to_string(path).is_ok_and(|contents| contents.ends_with('\n')) {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -94,35 +75,51 @@ async fn fake_claude_basic_execution() {
     assert!(output.stdout.contains("hello from fake"));
 }
 
+#[cfg(unix)]
+#[test]
+fn child_environment_inherits_by_default_and_clears_on_request() {
+    // Give the wrapper its own parent environment, including a value that
+    // cannot round trip through a Rust String.
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "probe_inherited_environment"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", "/fixture-home")
+        .env("ANTHROPIC_API_KEY", "fixture")
+        .env("WRAPPER_BYTES", OsStr::from_bytes(b"\xff"))
+        .status()
+        .expect("run isolated environment probe");
+    assert!(status.success());
+}
+
+#[cfg(unix)]
 #[tokio::test]
-async fn child_environment_inherits_by_default_and_clears_on_request() {
-    let parent_home = std::env::var("HOME").expect("test process should have HOME");
-    let dir = tempfile::tempdir().expect("tempdir");
+#[ignore = "run by child_environment_inherits_by_default_and_clears_on_request"]
+async fn probe_inherited_environment() {
+    use claude_wrapper::CliVersion;
 
-    let inherited_path = dir.path().join("inherited.env");
-    let inherited = Claude::builder()
-        .binary(fake_binary())
-        .env(
-            "FAKE_CLAUDE_ENV_CAPTURE_FILE",
-            inherited_path.to_string_lossy(),
+    // The fake version preflight succeeds only with the intended child env.
+    let client = Claude::builder()
+        .binary("/bin/sh")
+        .arg("-c")
+        .arg(
+            r#"test "${ANTHROPIC_API_KEY+x}" != x &&
+                test "$HOME" = /fixture-home &&
+                test "$WRAPPER_BYTES" = "$(printf '\377')" &&
+                echo 2.1.321"#,
         )
-        .env("WRAPPER_EXPLICIT", "present")
+        .env_remove("ANTHROPIC_API_KEY")
         .build()
-        .expect("inheriting client");
-    claude_wrapper::VersionCommand::new()
-        .execute(&inherited)
+        .unwrap();
+    client
+        .check_version(&CliVersion::new(2, 1, 321))
         .await
-        .expect("inheriting spawn");
-    let inherited_env = captured_env(&inherited_path);
-    assert_eq!(
-        inherited_env.get("HOME").map(String::as_str),
-        Some(parent_home.as_str())
-    );
-    assert_eq!(
-        inherited_env.get("WRAPPER_EXPLICIT").map(String::as_str),
-        Some("present")
-    );
+        .unwrap();
 
+    let dir = tempfile::tempdir().expect("tempdir");
     let cleared_path = dir.path().join("cleared.env");
     claude_wrapper::VersionCommand::new()
         .execute(&env_capture_client(&cleared_path))
