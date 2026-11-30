@@ -360,7 +360,6 @@ pub mod types;
 pub mod version;
 pub mod worktrees;
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -470,7 +469,7 @@ pub struct Claude {
     // exec paths, so they are "never read" with neither `async` nor
     // `sync` feature.
     #[allow(dead_code)]
-    pub(crate) env: HashMap<String, String>,
+    pub(crate) env: Vec<(String, Option<String>)>,
     #[allow(dead_code)]
     pub(crate) clear_env: bool,
     pub(crate) global_args: Vec<String>,
@@ -784,7 +783,7 @@ fn warn_on_drift(status: &CliVersionStatus) {
 pub struct ClaudeBuilder {
     binary: Option<PathBuf>,
     working_dir: Option<PathBuf>,
-    env: HashMap<String, String>,
+    env: Vec<(String, Option<String>)>,
     clear_env: bool,
     global_args: Vec<String>,
     timeout: Option<Duration>,
@@ -839,7 +838,7 @@ impl ClaudeBuilder {
     /// Add an environment variable to pass to all commands.
     #[must_use]
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
-        self.env.insert(key.into(), value.into());
+        self.env.push((key.into(), Some(value.into())));
         self
     }
 
@@ -850,8 +849,29 @@ impl ClaudeBuilder {
         vars: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>,
     ) -> Self {
         for (k, v) in vars {
-            self.env.insert(k.into(), v.into());
+            self = self.env(k, v);
         }
+        self
+    }
+
+    /// Remove one variable from every child process. Other variables keep
+    /// their inherited values unless [`clear_env`](Self::clear_env) is set.
+    ///
+    /// The last call to [`env`](Self::env), [`envs`](Self::envs), or
+    /// `env_remove` for the same name wins.
+    ///
+    /// ```
+    /// use claude_wrapper::Claude;
+    ///
+    /// let client = Claude::builder()
+    ///     .binary("claude")
+    ///     .env_remove("ANTHROPIC_API_KEY")
+    ///     .build()?;
+    /// # Ok::<(), claude_wrapper::Error>(())
+    /// ```
+    #[must_use]
+    pub fn env_remove(mut self, name: impl Into<String>) -> Self {
+        self.env.push((name.into(), None));
         self
     }
 
@@ -860,8 +880,8 @@ impl ClaudeBuilder {
     /// By default, children inherit the parent process environment and
     /// [`env`](Self::env) / [`envs`](Self::envs) add or replace entries. With
     /// this option enabled, the inherited environment is cleared first and
-    /// only explicitly configured entries are applied. The order in which
-    /// `clear_env`, `env`, and `envs` are called does not affect the result.
+    /// explicit sets and removals are applied in order. Calling `clear_env`
+    /// before or after those edits has the same effect.
     ///
     /// Callers normally need to rebuild a minimal environment including
     /// `PATH`, locale settings, the Claude config directory, and the intended
@@ -1247,8 +1267,13 @@ mod tests {
             .build()
             .unwrap();
         assert!(cleared.clear_env);
-        assert_eq!(cleared.env.get("FIRST").map(String::as_str), Some("1"));
-        assert_eq!(cleared.env.get("SECOND").map(String::as_str), Some("2"));
+        assert_eq!(
+            cleared.env,
+            [
+                ("FIRST".into(), Some("1".into())),
+                ("SECOND".into(), Some("2".into()))
+            ]
+        );
     }
 
     #[test]
@@ -1381,7 +1406,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(claude.binary, PathBuf::from("/usr/local/bin/claude"));
-        assert_eq!(claude.env.get("FOO").unwrap(), "bar");
+        assert_eq!(claude.env, [("FOO".into(), Some("bar".into()))]);
         assert_eq!(claude.timeout, Some(Duration::from_secs(60)));
     }
 

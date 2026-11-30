@@ -74,14 +74,19 @@ pub(crate) fn full_command_args(claude: &Claude, args: Vec<String>) -> Vec<Strin
 pub(crate) fn apply_child_environment(
     cmd: &mut std::process::Command,
     clear_env: bool,
-    env: &std::collections::HashMap<String, String>,
+    env: &[(String, Option<String>)],
 ) {
     if clear_env {
         cmd.env_clear();
     }
     cmd.env_remove("CLAUDECODE");
     cmd.env_remove("CLAUDE_CODE_ENTRYPOINT");
-    cmd.envs(env);
+    for (name, value) in env {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
+    }
 }
 
 /// Fixed operation labels keep arbitrary RawCommand/global arguments private.
@@ -758,7 +763,7 @@ async fn run_claude_with_stdin_prompt_internal(
 async fn run_internal_stdin(
     binary: &std::path::Path,
     args: &[String],
-    env: &std::collections::HashMap<String, String>,
+    env: &[(String, Option<String>)],
     clear_env: bool,
     working_dir: Option<&std::path::Path>,
     stdin_content: String,
@@ -782,7 +787,7 @@ async fn run_internal_stdin(
 async fn run_with_timeout_stdin(
     binary: &std::path::Path,
     args: &[String],
-    env: &std::collections::HashMap<String, String>,
+    env: &[(String, Option<String>)],
     clear_env: bool,
     working_dir: Option<&std::path::Path>,
     timeout: Duration,
@@ -807,7 +812,7 @@ async fn run_with_timeout_stdin(
 async fn run_stdin_with_stop(
     binary: &std::path::Path,
     args: &[String],
-    env: &std::collections::HashMap<String, String>,
+    env: &[(String, Option<String>)],
     clear_env: bool,
     working_dir: Option<&std::path::Path>,
     stdin_content: String,
@@ -1021,7 +1026,7 @@ pub async fn run_claude_allow_exit_codes(
 async fn run_internal(
     binary: &std::path::Path,
     args: &[String],
-    env: &std::collections::HashMap<String, String>,
+    env: &[(String, Option<String>)],
     clear_env: bool,
     working_dir: Option<&std::path::Path>,
     policy: SpawnPolicy<'_>,
@@ -1054,7 +1059,7 @@ async fn run_internal(
 async fn run_with_timeout(
     binary: &std::path::Path,
     args: &[String],
-    env: &std::collections::HashMap<String, String>,
+    env: &[(String, Option<String>)],
     clear_env: bool,
     working_dir: Option<&std::path::Path>,
     timeout: Duration,
@@ -1076,7 +1081,7 @@ async fn run_with_timeout(
 async fn run_with_stop(
     binary: &std::path::Path,
     args: &[String],
-    env: &std::collections::HashMap<String, String>,
+    env: &[(String, Option<String>)],
     clear_env: bool,
     working_dir: Option<&std::path::Path>,
     stop: StopFuture<'_>,
@@ -1472,7 +1477,7 @@ pub fn run_claude_with_stdin_prompt_sync(
 fn run_internal_stdin_sync(
     binary: &std::path::Path,
     args: &[String],
-    env: &std::collections::HashMap<String, String>,
+    env: &[(String, Option<String>)],
     clear_env: bool,
     working_dir: Option<&std::path::Path>,
     stdin_content: String,
@@ -1498,7 +1503,7 @@ fn run_internal_stdin_sync(
 fn run_with_deadline_stdin_sync(
     binary: &std::path::Path,
     args: &[String],
-    env: &std::collections::HashMap<String, String>,
+    env: &[(String, Option<String>)],
     clear_env: bool,
     working_dir: Option<&std::path::Path>,
     deadline: Option<Duration>,
@@ -1654,7 +1659,7 @@ pub fn run_claude_allow_exit_codes_sync(
 fn run_internal_sync(
     binary: &std::path::Path,
     args: &[String],
-    env: &std::collections::HashMap<String, String>,
+    env: &[(String, Option<String>)],
     clear_env: bool,
     working_dir: Option<&std::path::Path>,
     policy: SpawnPolicy<'_>,
@@ -1674,7 +1679,7 @@ fn run_internal_sync(
 fn run_with_deadline_sync(
     binary: &std::path::Path,
     args: &[String],
-    env: &std::collections::HashMap<String, String>,
+    env: &[(String, Option<String>)],
     clear_env: bool,
     working_dir: Option<&std::path::Path>,
     deadline: Option<Duration>,

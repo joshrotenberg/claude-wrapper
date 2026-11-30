@@ -36,7 +36,10 @@ fn env_capture_builder(capture_path: &Path) -> claude_wrapper::ClaudeBuilder {
             capture_path.to_string_lossy(),
         )
         .env("FAKE_CLAUDE_OUTPUT", "environment captured")
-        .env("WRAPPER_EXPLICIT", "present")
+        .env("WRAPPER_REMOVED", "discard")
+        .env_remove("WRAPPER_REMOVED")
+        .env_remove("WRAPPER_EXPLICIT")
+        .envs([("WRAPPER_EXPLICIT", "present")])
 }
 
 fn env_capture_client(capture_path: &Path) -> Claude {
@@ -46,23 +49,9 @@ fn env_capture_client(capture_path: &Path) -> Claude {
 }
 
 fn assert_cleared_environment(path: &Path) {
-    let env: std::collections::HashMap<String, String> = std::fs::read_to_string(path)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
-        .lines()
-        .filter_map(|line| {
-            line.split_once('=')
-                .map(|(key, value)| (key.to_string(), value.to_string()))
-        })
-        .collect();
-    let mut keys: Vec<_> = env.keys().cloned().collect();
-    keys.sort();
     assert_eq!(
-        env.get("WRAPPER_EXPLICIT").map(String::as_str),
-        Some("present")
-    );
-    assert!(
-        !env.contains_key("HOME"),
-        "cleared child unexpectedly inherited HOME; exported keys: {keys:?}"
+        std::fs::read_to_string(path).expect("environment probe"),
+        "home= removed= explicit=present\n"
     );
 }
 
