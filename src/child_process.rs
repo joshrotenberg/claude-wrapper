@@ -62,6 +62,49 @@ fn close_on_exec_hook() -> impl FnMut() -> std::io::Result<()> + Send + Sync + '
 mod source_tests {
     use std::path::Path;
 
+    /// Every path that launches the Claude CLI must honour
+    /// `ClaudeBuilder::die_with_parent`, or the option is silently ignored on
+    /// that path. `git` (worktrees) is not the CLI and is exempt.
+    #[test]
+    fn claude_spawns_apply_die_with_parent() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut sites = 0;
+        for entry in std::fs::read_dir(&src).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if !name.ends_with(".rs") || name == "child_process.rs" || name == "worktrees.rs" {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            // Unit-test modules sit at the end of each file.
+            let production = source.split("\n#[cfg(test)]").next().unwrap();
+            let lines: Vec<&str> = production.lines().collect();
+            for (index, line) in lines.iter().enumerate() {
+                if !line.contains("child_process::async_command(")
+                    && !line.contains("child_process::command(")
+                {
+                    continue;
+                }
+                sites += 1;
+                let applied = lines[index..]
+                    .iter()
+                    .take_while(|line| {
+                        !line.contains(".spawn(") && !line.contains("spawn_retrying")
+                    })
+                    .any(|line| line.contains("apply_die_with_parent"));
+                assert!(
+                    applied,
+                    "{name}:{}: apply die_with_parent before spawning the CLI",
+                    index + 1
+                );
+            }
+        }
+        assert!(
+            sites >= 4,
+            "expected the exec, streaming and duplex spawn sites, found {sites}"
+        );
+    }
+
     #[test]
     fn production_commands_use_shared_constructors() {
         fn check_directory(dir: &Path, helper: &Path) {
