@@ -1460,6 +1460,7 @@ impl DuplexSession {
         // group, not just the direct child (see exec::GroupKillGuard).
         // Opt out via ClaudeBuilder::process_group.
         crate::exec::apply_process_group(&mut cmd, claude.process_group);
+        crate::exec::apply_die_with_parent(&mut cmd, claude.die_with_parent);
 
         if let Some(ref dir) = claude.working_dir {
             cmd.current_dir(dir);

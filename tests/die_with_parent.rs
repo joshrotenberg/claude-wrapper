@@ -3,7 +3,8 @@
 //!
 //! The behavioural half is inherently a multi-process test: it spawns a helper
 //! that itself spawns a child through this crate, SIGKILLs the helper, and asks
-//! whether the grandchild survived. It is `#[ignore]`d off Linux, where
+//! whether the grandchild survived. It runs once per spawn path (buffered,
+//! streaming and duplex), because each path builds its own command. It is `#[ignore]`d off Linux, where
 //! `PR_SET_PDEATHSIG` has no equivalent and the answer is "it survives, by
 //! design".
 
@@ -77,7 +78,12 @@ fn default_is_off() {
 }
 
 /// Set on the re-executed copy of this binary that plays the middle process.
+/// Its value names the spawn path: `exec`, `stream` or `duplex`.
 const HELPER_ENV: &str = "CLAUDE_WRAPPER_PDEATHSIG_HELPER";
+
+/// For the streaming and duplex paths: a script that ignores the CLI
+/// arguments those paths add and `exec`s `sleep`, keeping its pid.
+const SCRIPT_ENV: &str = "CLAUDE_WRAPPER_PDEATHSIG_SCRIPT";
 
 /// The middle process: spawns a long-lived child through this crate with the
 /// policy enabled, prints its pid, then blocks so it can be killed.
@@ -85,13 +91,17 @@ const HELPER_ENV: &str = "CLAUDE_WRAPPER_PDEATHSIG_HELPER";
 /// A no-op in ordinary runs; only the re-exec below sets `HELPER_ENV`.
 #[test]
 fn pdeathsig_helper_process() {
-    if std::env::var(HELPER_ENV).is_err() {
+    let Ok(mode) = std::env::var(HELPER_ENV) else {
         return;
-    }
+    };
+    let binary = match mode.as_str() {
+        // `sleep` stands in for the CLI: what matters is a child that
+        // outlives its parent unless something kills it.
+        "exec" => "/bin/sleep".to_owned(),
+        _ => std::env::var(SCRIPT_ENV).expect("script path for this mode"),
+    };
     let claude = Claude::builder()
-        // `sleep` stands in for the CLI: what matters is a child that outlives
-        // its parent unless something kills it.
-        .binary("/bin/sleep")
+        .binary(binary)
         .die_with_parent(true)
         .on_spawn(Arc::new(|info| {
             // The parent reads this to learn what to watch.
@@ -106,29 +116,49 @@ fn pdeathsig_helper_process() {
         .enable_all()
         .build()
         .unwrap();
-    // Blocks until killed, which is the point.
-    let _ = rt.block_on(claude_wrapper::exec::run_claude(
-        &claude,
-        vec!["300".into()],
-    ));
+    // Each call blocks until the helper is killed, which is the point.
+    rt.block_on(async {
+        match mode.as_str() {
+            "exec" => {
+                let _ = claude_wrapper::exec::run_claude(&claude, vec!["300".into()]).await;
+            }
+            "stream" => {
+                let query = claude_wrapper::QueryCommand::new("x")
+                    .output_format(claude_wrapper::OutputFormat::StreamJson);
+                let _ = claude_wrapper::streaming::stream_query(&claude, &query, |_| {}).await;
+            }
+            "duplex" => {
+                let session = claude_wrapper::duplex::DuplexSession::spawn(
+                    &claude,
+                    claude_wrapper::duplex::DuplexOptions::default(),
+                )
+                .await;
+                // Keep the session, and so its child, alive until killed.
+                let _session = session;
+                std::future::pending::<()>().await;
+            }
+            other => panic!("unknown helper mode {other}"),
+        }
+    });
 }
 
-/// The behavioural test, and the only one that proves the feature works.
-///
-/// Linux-gated rather than `#[ignore]`d, so CI actually runs it on the one
-/// platform where `PR_SET_PDEATHSIG` exists. Elsewhere it is compiled out: the
-/// documented answer there is "the child survives", which is exactly why
-/// `die_with_parent_supported` exists.
+/// Run the helper in `mode`, SIGKILL it, and assert the grandchild died.
 #[cfg(target_os = "linux")]
-#[test]
-fn child_dies_when_the_parent_is_sigkilled() {
+fn assert_child_dies_with_helper(mode: &str) {
     use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::PermissionsExt;
     use std::process::{Command, Stdio};
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("fake-cli");
+    std::fs::write(&script, "#!/bin/sh\nexec /bin/sleep 300\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let exe = std::env::current_exe().expect("test binary path");
     let mut helper = Command::new(&exe)
         .args(["--exact", "pdeathsig_helper_process", "--nocapture"])
-        .env(HELPER_ENV, "1")
+        .env(HELPER_ENV, mode)
+        .env(SCRIPT_ENV, &script)
         .stdout(Stdio::piped())
         .spawn()
         .expect("spawning the helper");
@@ -157,8 +187,36 @@ fn child_dies_when_the_parent_is_sigkilled() {
             break;
         }
     }
+    if alive {
+        // Do not leave the sleeper behind when the assertion fails.
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    }
     assert!(
         !alive,
-        "child {pid} survived its SIGKILLed parent; PR_SET_PDEATHSIG did not fire"
+        "{mode}: child {pid} survived its SIGKILLed parent; PR_SET_PDEATHSIG did not fire"
     );
+}
+
+/// The behavioural tests, and the only ones that prove the feature works.
+///
+/// Linux-gated rather than `#[ignore]`d, so CI actually runs them on the one
+/// platform where `PR_SET_PDEATHSIG` exists. Elsewhere they are compiled out:
+/// the documented answer there is "the child survives", which is exactly why
+/// `die_with_parent_supported` exists.
+#[cfg(target_os = "linux")]
+#[test]
+fn child_dies_when_the_parent_is_sigkilled() {
+    assert_child_dies_with_helper("exec");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn streaming_child_dies_when_the_parent_is_sigkilled() {
+    assert_child_dies_with_helper("stream");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn duplex_child_dies_when_the_parent_is_sigkilled() {
+    assert_child_dies_with_helper("duplex");
 }
