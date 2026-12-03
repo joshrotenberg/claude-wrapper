@@ -1,0 +1,24 @@
+queue-operation
+user | in /work/example | from Human
+assistant | in /work/example
+assistant | in /work/example | call toolu_1 Bash {"command":"echo one"}
+user | in /work/example | result toolu_1 "one"
+attachment | in /work/example | from Human
+attachment | in /work/example | from TaskNotification
+assistant | in /work/example/sub | call toolu_2 mcp__example__lookup {"key":"a"}
+user | in /work/example/sub | result toolu_2 "two\nthree"
+assistant | in /work/example/sub | call toolu_3 Bash {"command":"echo denied"}
+user | in /work/example/sub | error toolu_3 "Permission denied."
+assistant | in /work/example/sub | Stopped { reason: "end_turn", message_id: Some("msg_4") }
+assistant | in /work/example/sub | Stopped { reason: "end_turn", message_id: Some("msg_4") }
+system | in /work/example/sub
+user | in /work/example/sub | from System
+assistant | in /work/example/sub | call toolu_4 StructuredOutput {"ok":true}
+user | in /work/example/sub | result toolu_4 "Structured output provided." | ToolResult
+user | in /work/example/sub | from Peer
+assistant | in /work/example/sub | Failed { error: Some("rate_limit") }
+user | in /work/example/sub | from Sdk
+assistant | in /work/example/sub | call toolu_5 Bash {"command":"sleep 60"}
+user | in /work/example/sub | Interruption { during_tool_use: true, by_shutdown: false }
+user | in /work/example/sub | from Human
+user | in /work/example/sub | Interruption { during_tool_use: false, by_shutdown: false }
