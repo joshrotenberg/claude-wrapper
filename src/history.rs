@@ -63,6 +63,24 @@
 //! `last-prompt` -- only `user` and `assistant` get typed variants;
 //! the rest land in [`HistoryEntry::Other`].
 //!
+//! # Following a running session
+//!
+//! [`read_transcript_from`] reads the records appended since a saved
+//! [`TranscriptPosition`], and reports a file that was truncated or
+//! replaced in between.
+//!
+//! # What a record means
+//!
+//! [`HistoryEntry`] has typed accessors for the parts of a record that
+//! would otherwise need knowledge of the format:
+//! [`cwd`](HistoryEntry::cwd),
+//! [`prompt_origin`](HistoryEntry::prompt_origin),
+//! [`tool_calls`](HistoryEntry::tool_calls),
+//! [`tool_results`](HistoryEntry::tool_results),
+//! [`turn_end`](HistoryEntry::turn_end), and
+//! [`interruption`](HistoryEntry::interruption). They are tested
+//! against a sample transcript from each tested CLI version.
+//!
 //! # Slug encoding
 //!
 //! Project directory names are filesystem-safe encodings of an
@@ -104,6 +122,12 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
+
+mod follow;
+mod record;
+
+pub use follow::{TranscriptPosition, TranscriptRead, read_transcript_from};
+pub use record::{Interruption, PromptOrigin, ToolCall, ToolResult, TurnEnd};
 
 /// Root directory of Claude Code's on-disk history. Defaults to
 /// `~/.claude/projects`; override with [`HistoryRoot::at`] for
@@ -881,10 +905,8 @@ impl HistoryEntry {
     /// Parse a single transcript line into a typed entry.
     ///
     /// The per-line counterpart to [`HistoryRoot::read_session`]: use
-    /// this when you already hold the line -- typically a consumer
-    /// tailing append-only transcript files by byte offset, reading
-    /// only the new bytes on each pass instead of re-reading whole
-    /// session files.
+    /// this when you already hold the line. To follow a transcript as
+    /// it grows, use [`read_transcript_from`].
     ///
     /// Parsing is liberal, matching `read_session`: entry types other
     /// than `user` and `assistant` come through as [`Self::Other`]

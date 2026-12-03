@@ -1,0 +1,18 @@
+user | in /work/example | from Human
+assistant | in /work/example
+assistant | in /work/example | call toolu_1 Bash {"command":"echo one"}
+user | in /work/example | result toolu_1 "one"
+attachment | in /work/example | from TaskNotification
+assistant | in /work/example/sub | call toolu_2 Read {"file_path":"/work/example/missing"}
+user | in /work/example/sub | error toolu_2 "File does not exist."
+assistant | in /work/example/sub | Stopped { reason: "end_turn", message_id: Some("msg_3") }
+assistant | in /work/example/sub | Stopped { reason: "end_turn", message_id: Some("msg_3") }
+system | in /work/example/sub | Timed { duration_ms: Some(1500) }
+last-prompt
+user | in /work/example/sub | from TaskNotification
+assistant | in /work/example/sub | Stopped { reason: "end_turn", message_id: Some("msg_4") }
+user | in /work/example/sub | from Sdk
+assistant | in /work/example/sub | call toolu_3 Bash {"command":"sleep 60"}
+user | in /work/example/sub | Interruption { during_tool_use: true, by_shutdown: false }
+user | in /work/example/sub | from Human
+user | in /work/example/sub | Interruption { during_tool_use: false, by_shutdown: false }

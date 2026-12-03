@@ -58,6 +58,13 @@ cargo test --test fake_claude_sync --all-features
 cargo test --test fake_claude_sync --no-default-features --features "json,sync"
 ```
 
+Sample transcripts from each tested CLI version (raising a bound in
+`src/version.rs` requires a new one, see `tests/fixtures/transcripts/README.md`):
+
+```bash
+cargo test --test transcripts
+```
+
 Integration tests against a real `claude` binary (ignored by default, requires auth):
 
 ```bash
@@ -103,7 +110,7 @@ accessors:
 - `src/artifacts.rs` -- agent definitions (`~/.claude/agents/<name>.md`); also has write helpers
 - `src/commands.rs` -- custom slash-command definitions (user + project `*.md`)
 - `src/skills.rs` -- skill definitions (`~/.claude/skills/<name>/SKILL.md`)
-- `src/history.rs` -- session history (`~/.claude/projects/<slug>/<session_id>.jsonl`); `json`-gated
+- `src/history.rs` -- session history (`~/.claude/projects/<slug>/<session_id>.jsonl`); `json`-gated. `src/history/follow.rs` reads a transcript from a saved position; `src/history/record.rs` has the typed accessors for what a record means
 - `src/jobs.rs` -- background-job / supervisor daemon state; `json`-gated
 - `src/settings.rs` -- the four layered settings files, merged by precedence; `json`-gated
 - `src/worktrees.rs` -- git worktree introspection for `--worktree` sessions
