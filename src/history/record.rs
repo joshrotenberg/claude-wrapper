@@ -146,9 +146,9 @@ impl HistoryEntry {
     }
 
     /// Where the prompt on this entry came from. `None` when the entry
-    /// is not a prompt, or is one whose origin Claude Code does not
-    /// record: the first prompt of a subagent, a slash command, or a
-    /// compaction summary.
+    /// is not a prompt, or is one whose origin Claude Code did not
+    /// record, such as a slash command or the first prompt of a
+    /// subagent.
     ///
     /// Complements [`Self::prompt_source`], which is how the prompt
     /// reached the session.
