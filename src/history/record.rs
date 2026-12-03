@@ -30,8 +30,8 @@ pub enum PromptOrigin<'a> {
 }
 
 impl<'a> PromptOrigin<'a> {
-    /// Covers `origin.kind` (`task-notification`) and the newer
-    /// `turnOrigin` (`task_notification`), which overlap.
+    /// Covers `origin.kind` and the newer `turnOrigin`. They overlap,
+    /// but the first joins words with `-` and the second with `_`.
     fn parse(value: &'a str) -> Self {
         match value {
             "human" => Self::Human,
@@ -40,7 +40,7 @@ impl<'a> PromptOrigin<'a> {
             "peer" => Self::Peer,
             "coordinator" => Self::Coordinator,
             "scheduled" => Self::Scheduled,
-            "system" | "host_synthetic" | "auto_continuation" => Self::System,
+            "system" | "host_synthetic" | "auto-continuation" | "auto_continuation" => Self::System,
             other => Self::Other(other),
         }
     }
@@ -333,6 +333,20 @@ mod tests {
         let line = r#"{"type":"user","interruptedByShutdown":true,"message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#;
         let entry = HistoryEntry::from_line(line).unwrap();
         assert!(entry.interruption().unwrap().by_shutdown);
+    }
+
+    #[test]
+    fn an_automatic_continuation_is_from_the_system() {
+        for fields in [
+            r#""origin":{"kind":"auto-continuation"}"#,
+            r#""turnOrigin":"auto_continuation""#,
+        ] {
+            let line = format!(
+                r#"{{"type":"user","promptSource":"sdk",{fields},"message":{{"content":"x"}}}}"#
+            );
+            let entry = HistoryEntry::from_line(&line).unwrap();
+            assert_eq!(entry.prompt_origin(), Some(PromptOrigin::System));
+        }
     }
 
     #[test]
