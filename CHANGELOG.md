@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.14.16] - 2026-12-04
+
+### Features
+
+- *(history)* Start near the end of a session, limit a read and give record offsets 
+
+### Miscellaneous
+
+- Let the security audit report on main and update flagged dependencies 
+
+
+
 ## [0.14.15] - 2026-12-03
 
 ### Features
