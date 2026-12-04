@@ -550,9 +550,10 @@ for project in history.list_projects()? {
 ```
 
 To follow a running session, `history::read_transcript_from` reads the
-records appended since a saved position. `HistoryEntry` has typed
-accessors for prompt origins, tool calls and results, turn endings, and
-interruptions.
+records appended since a saved position. `history::read_transcript_chunk`
+also limits the size of a read and gives each record's byte offset.
+`HistoryEntry` has typed accessors for prompt origins, tool calls and
+results, turn endings, and interruptions.
 
 The `history`, `jobs`, and `settings` modules require the `json`
 feature (on by default). See the `inspect_state` example for a tour.
