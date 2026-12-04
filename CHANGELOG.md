@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.14.17] - 2026-12-04
+
+### Features
+
+- *(history)* Read transcripts by line and message content in order 
+
+
+
 ## [0.14.16] - 2026-12-04
 
 ### Features
