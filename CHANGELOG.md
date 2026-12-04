@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.14.15] - 2026-12-03
+
+### Features
+
+- *(history)* Follow a live session and type its records 
+
+
+
 ## [0.14.14] - 2026-12-01
 
 ### Bug Fixes
