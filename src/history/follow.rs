@@ -317,6 +317,7 @@ pub struct TranscriptLines {
     line: Vec<u8>,
     /// Whether that line started before `offset`.
     inside_line: bool,
+    max_line: usize,
 }
 
 impl TranscriptLines {
@@ -326,15 +327,28 @@ impl TranscriptLines {
     /// Errors with [`io::ErrorKind::UnexpectedEof`] when the file is
     /// shorter.
     pub fn at_offset(path: impl AsRef<Path>, offset: u64) -> io::Result<Self> {
+        Self::start(File::open(path)?, offset)
+    }
+
+    /// Start `bytes` before the end of the file, or at the start of a
+    /// shorter one. From a place inside a line, reading starts at the
+    /// next one.
+    pub fn before_end(path: impl AsRef<Path>, bytes: u64) -> io::Result<Self> {
+        let file = File::open(path)?;
+        let len = file.metadata()?.len();
+        Self::start(file, len.saturating_sub(bytes))
+    }
+
+    fn start(mut file: File, offset: u64) -> io::Result<Self> {
         // That byte ends a line, unless the offset is inside one.
         let start = offset.saturating_sub(1);
-        let mut file = File::open(path)?;
         file.seek(SeekFrom::Start(start))?;
         let mut lines = Self {
             file: BufReader::new(file),
             offset: start,
             line: Vec::new(),
             inside_line: offset > 0,
+            max_line: usize::MAX,
         };
         lines.leave_line()?;
         if lines.offset < offset {
@@ -343,27 +357,32 @@ impl TranscriptLines {
         Ok(lines)
     }
 
-    /// Start `bytes` before the end of the file, or at the start of a
-    /// shorter one. From a place inside a line, reading starts at the
-    /// next one.
-    pub fn before_end(path: impl AsRef<Path>, bytes: u64) -> io::Result<Self> {
-        let path = path.as_ref();
-        let len = std::fs::metadata(path)?.len();
-        Self::at_offset(path, len.saturating_sub(bytes))
+    /// Cut lines after this many bytes. The rest of such a line is
+    /// passed over and never held in memory. A cut line has no line
+    /// end, and is given without waiting for one.
+    #[must_use]
+    pub fn max_line_bytes(mut self, bytes: usize) -> Self {
+        self.max_line = bytes.max(1);
+        self
     }
 
     /// The byte offset where the next line starts. From inside an
-    /// incomplete line this is the end of the file, and reading from
-    /// there passes the rest of that line.
+    /// incomplete or cut line this is the place reached in it, and
+    /// reading from there passes the rest of that line.
     #[must_use]
     pub fn offset(&self) -> u64 {
         self.offset
     }
 
     fn leave_line(&mut self) -> io::Result<()> {
-        if self.inside_line {
-            let mut rest = Vec::new();
-            self.offset += self.file.read_until(b'\n', &mut rest)? as u64;
+        let mut rest = Vec::new();
+        while self.inside_line {
+            rest.clear();
+            let size = (&mut self.file).take(8192).read_until(b'\n', &mut rest)?;
+            if size == 0 {
+                break;
+            }
+            self.offset += size as u64;
             self.inside_line = rest.last() != Some(&b'\n');
         }
         Ok(())
@@ -374,10 +393,16 @@ impl TranscriptLines {
         if self.inside_line {
             return Ok(None);
         }
-        self.file.read_until(b'\n', &mut self.line)?;
-        if self.line.last() != Some(&b'\n') {
+        let room = self.max_line.saturating_sub(self.line.len());
+        (&mut self.file)
+            .take(room as u64)
+            .read_until(b'\n', &mut self.line)?;
+        let ended = self.line.last() == Some(&b'\n');
+        let cut = !ended && self.line.len() >= self.max_line;
+        if !ended && !cut {
             return Ok(None);
         }
+        self.inside_line = cut;
         let bytes = std::mem::take(&mut self.line);
         let offset = self.offset;
         self.offset += bytes.len() as u64;
@@ -695,6 +720,34 @@ mod tests {
         let read: Vec<_> = lines.map(|line| line.unwrap()).collect();
         assert_eq!((read[0].offset, &read[0].bytes[..]), (start, b.as_bytes()));
         assert_eq!(inside.next().unwrap().unwrap(), read[1]);
+    }
+
+    #[test]
+    fn a_long_line_is_cut_and_passed_over() {
+        let text = format!("ab\n{}\ncdefg\n", "x".repeat(100_000));
+        let (_dir, path) = transcript(&text);
+        let last = text.len() as u64 - 6;
+        let mut lines = TranscriptLines::at_offset(&path, 0)
+            .unwrap()
+            .max_line_bytes(5);
+        for (offset, bytes) in [(0, "ab\n"), (3, "xxxxx"), (last, "cdefg")] {
+            let line = lines.next().unwrap().unwrap();
+            assert_eq!((line.offset, &line.bytes[..]), (offset, bytes.as_bytes()));
+            if offset == 3 {
+                // From inside the long line, the next one is found.
+                assert_eq!(lines.offset(), 8);
+                let inside = TranscriptLines::at_offset(&path, 8).unwrap();
+                assert_eq!(inside.offset(), last);
+            }
+        }
+        assert!(lines.next().is_none());
+        assert_eq!(lines.offset(), text.len() as u64);
+    }
+
+    #[test]
+    fn lines_can_move_to_another_thread() {
+        fn send<T: Send>() {}
+        send::<TranscriptLines>();
     }
 
     #[test]
