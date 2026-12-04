@@ -67,7 +67,9 @@
 //!
 //! [`read_transcript_from`] reads the records appended since a saved
 //! [`TranscriptPosition`], and reports a file that was truncated or
-//! replaced in between.
+//! replaced in between. For a long transcript,
+//! [`TranscriptPosition::before_end`] starts near its end, and
+//! [`read_transcript_chunk`] limits how much one read takes.
 //!
 //! # What a record means
 //!
@@ -126,7 +128,10 @@ use crate::error::{Error, Result};
 mod follow;
 mod record;
 
-pub use follow::{TranscriptPosition, TranscriptRead, read_transcript_from};
+pub use follow::{
+    TranscriptChunk, TranscriptPosition, TranscriptRead, TranscriptRecord, read_transcript_chunk,
+    read_transcript_from,
+};
 pub use record::{Interruption, PromptOrigin, ToolCall, ToolResult, TurnEnd};
 
 /// Root directory of Claude Code's on-disk history. Defaults to
