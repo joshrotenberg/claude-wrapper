@@ -8,7 +8,8 @@
 use std::path::PathBuf;
 
 use claude_wrapper::history::{
-    HistoryEntry, TranscriptPosition, TranscriptRead, read_transcript_from,
+    ContentBlock, HistoryEntry, TranscriptLines, TranscriptPosition, TranscriptRead,
+    read_transcript_from,
 };
 use claude_wrapper::{TESTED_CLI_VERSION_MAX, TESTED_CLI_VERSION_MIN};
 
@@ -57,6 +58,25 @@ fn describe(entry: &HistoryEntry) -> String {
     }));
     parts.extend(entry.turn_end().map(|end| format!("{end:?}")));
     parts.extend(entry.interruption().map(|i| format!("{i:?}")));
+    parts.extend(entry.message_id().map(|id| format!("message {id}")));
+    parts.extend(entry.stop_reason().map(|reason| format!("stop {reason}")));
+    parts.extend(entry.queued_mode().map(|mode| format!("queued {mode}")));
+    parts.extend(entry.is_compact_summary().then(|| "summary".into()));
+    let content: Vec<_> = entry
+        .content()
+        .map(|block| match block {
+            ContentBlock::Text(text) => format!("{text:?}"),
+            ContentBlock::ToolCall { id, .. } => format!("call {}", id.unwrap()),
+            ContentBlock::ToolResult { tool_use_id, .. } => {
+                format!("result {}", tool_use_id.unwrap())
+            }
+            ContentBlock::Other(block) => block["type"].to_string(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    if !content.is_empty() {
+        parts.push(format!("content {}", content.join(", ")));
+    }
     parts.join(" | ")
 }
 
@@ -73,6 +93,23 @@ fn every_record_reads_as_expected() {
             "{version} reads as:\n{}",
             actual.join("\n")
         );
+    }
+}
+
+#[test]
+fn lines_have_the_bytes_and_the_entry_of_each_record() {
+    for version in versions() {
+        let path = fixtures().join(format!("{version}.jsonl"));
+        let contents = std::fs::read(&path).unwrap();
+        let mut entries = Vec::new();
+        for line in TranscriptLines::at_offset(&path, 0).unwrap() {
+            let line = line.unwrap();
+            let start = line.offset as usize;
+            assert_eq!(line.bytes, contents[start..start + line.bytes.len()]);
+            entries.push(line.entry().unwrap());
+        }
+        assert_eq!(format!("{entries:?}"), format!("{:?}", read(&version)));
+        assert!(entries.iter().any(|entry| entry.timestamp().is_some()));
     }
 }
 
