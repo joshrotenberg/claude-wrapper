@@ -88,6 +88,59 @@ impl ToolResult<'_> {
     }
 }
 
+/// One block of a message. See [`HistoryEntry::content`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum ContentBlock<'a> {
+    /// Text.
+    Text(&'a str),
+    /// A tool call by the model. Like [`ToolCall`], but also given when a
+    /// field is missing.
+    #[non_exhaustive]
+    ToolCall {
+        /// Identifies the call.
+        id: Option<&'a str>,
+        /// Tool name.
+        name: Option<&'a str>,
+        /// The arguments.
+        input: Option<&'a Value>,
+    },
+    /// The result of a tool call. Like [`ToolResult`], but also given
+    /// without the id of the call.
+    #[non_exhaustive]
+    ToolResult {
+        /// The call this answers.
+        tool_use_id: Option<&'a str>,
+        /// What the model was given.
+        content: &'a Value,
+        /// Whether the call failed or was refused.
+        is_error: bool,
+    },
+    /// Any other block, such as thinking or an image, as written.
+    Other(&'a Value),
+}
+
+impl<'a> ContentBlock<'a> {
+    fn parse(block: &'a Value) -> Self {
+        let string = |key| block.get(key).and_then(Value::as_str);
+        match (string("type"), string("text")) {
+            (Some("text"), Some(text)) => Self::Text(text),
+            (Some("tool_use"), _) => Self::ToolCall {
+                id: string("id"),
+                name: string("name"),
+                input: block.get("input"),
+            },
+            (Some("tool_result"), _) => Self::ToolResult {
+                tool_use_id: string("tool_use_id"),
+                // Absent when the tool returned nothing.
+                content: block.get("content").unwrap_or(&Value::Null),
+                is_error: block.get("is_error").and_then(Value::as_bool) == Some(true),
+            },
+            _ => Self::Other(block),
+        }
+    }
+}
+
 /// A sign that a turn ended. See [`HistoryEntry::turn_end`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -145,6 +198,104 @@ impl HistoryEntry {
         }
     }
 
+    /// The time recorded on the entry, when present. This covers every
+    /// entry type.
+    #[must_use]
+    pub fn timestamp(&self) -> Option<&str> {
+        match self {
+            Self::User { timestamp, .. } | Self::Assistant { timestamp, .. } => {
+                timestamp.as_deref()
+            }
+            Self::Other { raw, .. } => raw.get("timestamp")?.as_str(),
+        }
+    }
+
+    /// What the message holds, in order. Empty for an entry without a
+    /// message.
+    ///
+    /// A prompt delivered while a turn was running has no message of its
+    /// own, see [`Self::prompt_origin`]. Its content is given the same way.
+    ///
+    /// ```
+    /// use claude_wrapper::history::{ContentBlock, HistoryEntry};
+    ///
+    /// let line = r#"{"type":"user","message":{"content":"hi"}}"#;
+    /// let entry = HistoryEntry::from_line(line)?;
+    /// assert_eq!(entry.content().next(), Some(ContentBlock::Text("hi")));
+    /// # Ok::<(), serde_json::Error>(())
+    /// ```
+    pub fn content(&self) -> impl Iterator<Item = ContentBlock<'_>> {
+        let content = match self {
+            Self::User { message, .. } | Self::Assistant { message, .. } => message.get("content"),
+            Self::Other { .. } => self
+                .queued_command()
+                .and_then(|queued| queued.get("prompt")),
+        };
+        let text = content.and_then(Value::as_str).map(ContentBlock::Text);
+        let blocks = content.and_then(Value::as_array).into_iter().flatten();
+        text.into_iter().chain(blocks.map(ContentBlock::parse))
+    }
+
+    /// The text of [`Self::content`], with blocks joined by newlines.
+    /// `None` when there is none.
+    #[must_use]
+    pub fn text(&self) -> Option<String> {
+        let texts: Vec<_> = self
+            .content()
+            .filter_map(|block| match block {
+                ContentBlock::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        (!texts.is_empty()).then(|| texts.join("\n"))
+    }
+
+    /// Id of the model's message, when recorded. Claude Code writes one
+    /// entry for each content block, and they share this id.
+    #[must_use]
+    pub fn message_id(&self) -> Option<&str> {
+        self.message()?.get("id")?.as_str()
+    }
+
+    /// The API stop reason of the model's message, when recorded. Unlike
+    /// [`Self::turn_end`] this covers messages that do not end a turn and
+    /// failed requests.
+    #[must_use]
+    pub fn stop_reason(&self) -> Option<&str> {
+        self.message()?.get("stop_reason")?.as_str()
+    }
+
+    fn message(&self) -> Option<&Value> {
+        match self {
+            Self::User { message, .. } | Self::Assistant { message, .. } => Some(message),
+            Self::Other { .. } => None,
+        }
+    }
+
+    /// How Claude Code handles text that was queued while a turn was
+    /// running, such as `prompt` or `task-notification`. `None` for any
+    /// other entry.
+    #[must_use]
+    pub fn queued_mode(&self) -> Option<&str> {
+        self.queued_command()?.get("commandMode")?.as_str()
+    }
+
+    fn queued_command(&self) -> Option<&Value> {
+        match self {
+            Self::Other { type_tag, raw } if type_tag == "attachment" => raw
+                .get("attachment")
+                .filter(|attachment| attachment["type"] == "queued_command"),
+            _ => None,
+        }
+    }
+
+    /// Whether the entry is the summary that replaced the conversation
+    /// when it was compacted.
+    #[must_use]
+    pub fn is_compact_summary(&self) -> bool {
+        self.field("isCompactSummary").and_then(Value::as_bool) == Some(true)
+    }
+
     /// Where the prompt on this entry came from. `None` when the entry
     /// is not a prompt, or is one whose origin Claude Code did not
     /// record, such as a slash command or the first prompt of a
@@ -183,11 +334,8 @@ impl HistoryEntry {
                     other => PromptOrigin::parse(other),
                 })
             }
-            Self::Other { type_tag, raw } if type_tag == "attachment" => {
-                let attachment = raw.get("attachment")?;
-                if attachment.get("type")?.as_str()? != "queued_command" {
-                    return None;
-                }
+            Self::Other { .. } => {
+                let attachment = self.queued_command()?;
                 if let Some(kind) = attachment.get("origin").and_then(origin_kind) {
                     return Some(PromptOrigin::parse(kind));
                 }
@@ -195,7 +343,7 @@ impl HistoryEntry {
                 let mode = attachment.get("commandMode")?.as_str()?;
                 (mode == "task-notification").then_some(PromptOrigin::TaskNotification)
             }
-            _ => None,
+            Self::Assistant { .. } => None,
         }
     }
 
@@ -354,6 +502,40 @@ mod tests {
         let line = r#"{"type":"user","origin":{"kind":"new-kind"},"message":{"content":"x"}}"#;
         let entry = HistoryEntry::from_line(line).unwrap();
         assert_eq!(entry.prompt_origin(), Some(PromptOrigin::Other("new-kind")));
+    }
+
+    #[test]
+    fn content_has_blocks_without_an_id() {
+        let line = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"a"},{"type":"tool_use"},{"type":"tool_result","is_error":true},{"type":"text"},{"type":"text","text":"b"}]}}"#;
+        let entry = HistoryEntry::from_line(line).unwrap();
+        assert_eq!(
+            entry.content().collect::<Vec<_>>(),
+            [
+                ContentBlock::Text("a"),
+                ContentBlock::ToolCall {
+                    id: None,
+                    name: None,
+                    input: None,
+                },
+                ContentBlock::ToolResult {
+                    tool_use_id: None,
+                    content: &Value::Null,
+                    is_error: true,
+                },
+                ContentBlock::Other(&serde_json::json!({"type": "text"})),
+                ContentBlock::Text("b"),
+            ]
+        );
+        assert_eq!(entry.text().as_deref(), Some("a\nb"));
+        assert_eq!(entry.tool_calls().count(), 0);
+        assert_eq!((entry.message_id(), entry.stop_reason()), (None, None));
+    }
+
+    // No sample transcript has this record.
+    #[test]
+    fn a_compaction_summary_is_marked() {
+        let line = r#"{"type":"user","isCompactSummary":true,"message":{"content":"x"}}"#;
+        assert!(HistoryEntry::from_line(line).unwrap().is_compact_summary());
     }
 
     #[test]

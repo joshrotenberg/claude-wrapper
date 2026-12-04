@@ -70,12 +70,15 @@
 //! replaced in between. For a long transcript,
 //! [`TranscriptPosition::before_end`] starts near its end, and
 //! [`read_transcript_chunk`] limits how much one read takes.
+//! [`TranscriptLines`] reads one line at a time, without checking the
+//! position.
 //!
 //! # What a record means
 //!
 //! [`HistoryEntry`] has typed accessors for the parts of a record that
 //! would otherwise need knowledge of the format:
 //! [`cwd`](HistoryEntry::cwd),
+//! [`content`](HistoryEntry::content),
 //! [`prompt_origin`](HistoryEntry::prompt_origin),
 //! [`tool_calls`](HistoryEntry::tool_calls),
 //! [`tool_results`](HistoryEntry::tool_results),
@@ -129,10 +132,10 @@ mod follow;
 mod record;
 
 pub use follow::{
-    TranscriptChunk, TranscriptPosition, TranscriptRead, TranscriptRecord, read_transcript_chunk,
-    read_transcript_from,
+    TranscriptChunk, TranscriptLine, TranscriptLines, TranscriptPosition, TranscriptRead,
+    TranscriptRecord, read_transcript_chunk, read_transcript_from,
 };
-pub use record::{Interruption, PromptOrigin, ToolCall, ToolResult, TurnEnd};
+pub use record::{ContentBlock, Interruption, PromptOrigin, ToolCall, ToolResult, TurnEnd};
 
 /// Root directory of Claude Code's on-disk history. Defaults to
 /// `~/.claude/projects`; override with [`HistoryRoot::at`] for

@@ -1,18 +1,18 @@
-user | in /work/example | from Human
-assistant | in /work/example
-assistant | in /work/example | call toolu_1 Bash {"command":"echo one"}
-user | in /work/example | result toolu_1 "one"
-attachment | in /work/example | from TaskNotification
-assistant | in /work/example/sub | call toolu_2 Read {"file_path":"/work/example/missing"}
-user | in /work/example/sub | error toolu_2 "File does not exist."
-assistant | in /work/example/sub | Stopped { reason: "end_turn", message_id: Some("msg_3") }
-assistant | in /work/example/sub | Stopped { reason: "end_turn", message_id: Some("msg_3") }
+user | in /work/example | from Human | content "Run the example."
+assistant | in /work/example | message msg_1 | stop tool_use | content "thinking"
+assistant | in /work/example | call toolu_1 Bash {"command":"echo one"} | message msg_1 | stop tool_use | content call toolu_1
+user | in /work/example | result toolu_1 "one" | content result toolu_1
+attachment | in /work/example | from TaskNotification | queued task-notification | content "A task finished."
+assistant | in /work/example/sub | call toolu_2 Read {"file_path":"/work/example/missing"} | message msg_2 | stop tool_use | content call toolu_2
+user | in /work/example/sub | error toolu_2 "File does not exist." | content result toolu_2
+assistant | in /work/example/sub | Stopped { reason: "end_turn", message_id: Some("msg_3") } | message msg_3 | stop end_turn | content "thinking"
+assistant | in /work/example/sub | Stopped { reason: "end_turn", message_id: Some("msg_3") } | message msg_3 | stop end_turn | content "Done."
 system | in /work/example/sub | Timed { duration_ms: Some(1500) }
 last-prompt
-user | in /work/example/sub | from TaskNotification
-assistant | in /work/example/sub | Stopped { reason: "end_turn", message_id: Some("msg_4") }
-user | in /work/example/sub | from Sdk
-assistant | in /work/example/sub | call toolu_3 Bash {"command":"sleep 60"}
-user | in /work/example/sub | Interruption { during_tool_use: true, by_shutdown: false }
-user | in /work/example/sub | from Human
-user | in /work/example/sub | Interruption { during_tool_use: false, by_shutdown: false }
+user | in /work/example/sub | from TaskNotification | content "A task finished."
+assistant | in /work/example/sub | Stopped { reason: "end_turn", message_id: Some("msg_4") } | message msg_4 | stop end_turn | content "Noted."
+user | in /work/example/sub | from Sdk | content "Prompt from a program."
+assistant | in /work/example/sub | call toolu_3 Bash {"command":"sleep 60"} | message msg_5 | stop tool_use | content call toolu_3
+user | in /work/example/sub | Interruption { during_tool_use: true, by_shutdown: false } | content "[Request interrupted by user for tool use]"
+user | in /work/example/sub | from Human | content "Try again."
+user | in /work/example/sub | Interruption { during_tool_use: false, by_shutdown: false } | content "[Request interrupted by user]"
