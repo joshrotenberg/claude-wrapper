@@ -558,6 +558,20 @@ where
     }
 }
 
+/// Whether a failed prompt write means only that the child stopped
+/// reading its stdin.
+///
+/// A CLI that exits before reading its input (an unknown option, a
+/// sign-in failure) closes the pipe, so writing a prompt larger than
+/// the pipe buffer fails with `BrokenPipe`. That is not the run's
+/// error: the caller drops the handle, waits for the child, and lets
+/// its exit status and stderr say why it stopped. Any other write
+/// error still fails the run.
+#[cfg(any(feature = "async", feature = "sync"))]
+pub(crate) fn child_closed_stdin(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::BrokenPipe
+}
+
 #[cfg(feature = "async")]
 fn wait_error(error: std::io::Error, working_dir: Option<&std::path::Path>) -> Error {
     Error::Io {
@@ -864,14 +878,17 @@ async fn run_stdin_with_stop(
         let Some(mut stdin) = child_stdin else {
             return Ok(());
         };
-        stdin
-            .write_all(stdin_content.as_bytes())
-            .await
-            .map_err(|e| Error::Io {
+        match stdin.write_all(stdin_content.as_bytes()).await {
+            // The child exited without reading; its exit status and
+            // stderr are the result (see `child_closed_stdin`).
+            Err(e) if child_closed_stdin(&e) => Ok(()),
+            Err(e) => Err(Error::Io {
                 message: format!("failed to write to claude stdin: {e}"),
                 source: e,
                 working_dir: working_dir.map(|p| p.to_path_buf()),
-            })
+            }),
+            Ok(()) => Ok(()),
+        }
     };
     let read_stdout = capture_stream(
         &mut stdout_handle,
@@ -1558,7 +1575,15 @@ fn run_with_deadline_stdin_sync(
         let written = stdin
             .write_all(stdin_content.as_bytes())
             .and_then(|()| stdin.flush());
-        if let Err(source) = written {
+        // A child that exited without reading closed the pipe; its exit
+        // status and stderr are the result (see `child_closed_stdin`).
+        if let Err(source) = written.or_else(|e| {
+            if child_closed_stdin(&e) {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        }) {
             capture.discard();
             stop_and_reap_sync(&mut child, &mut group, kill_grace, termination_signal);
             log_partial(capture, "partial output from process with failed stdin");
@@ -2945,9 +2970,12 @@ mod tests {
         assert_pid_not_live_now(read_pid(&gpid_path));
     }
 
+    // A child that closes stdin but keeps running is not a failed run:
+    // the prompt write's `BrokenPipe` is ignored and the run waits for
+    // the child. A deadline still bounds it and settles the group.
     #[cfg(feature = "async")]
     #[tokio::test]
-    async fn async_stdin_failure_settles_process_group() {
+    async fn async_stdin_closed_child_settles_process_group_on_timeout() {
         let workdir = tempfile::tempdir().expect("workdir");
         let pid_path = workdir.path().join("pid");
         let gpid_path = workdir.path().join("gpid");
@@ -2965,16 +2993,89 @@ mod tests {
         ));
         let claude = Claude::builder()
             .binary(&path)
+            .timeout(Duration::from_secs(2))
             .kill_grace(Duration::from_millis(10))
             .build()
             .expect("build");
 
         let error = run_claude_with_stdin_prompt(&claude, vec![], "x".repeat(4 * 1024 * 1024))
             .await
-            .expect_err("stdin write must fail");
-        assert!(matches!(error, Error::Io { .. }));
+            .expect_err("run must time out");
+        assert!(matches!(error, Error::Timeout { .. }), "got {error:?}");
         assert_pid_not_live_now(read_pid(&pid_path));
         assert_pid_not_live_now(read_pid(&gpid_path));
+    }
+
+    /// A CLI that rejects its arguments and exits without reading stdin.
+    /// The 1 MiB prompt is larger than any pipe buffer, so the prompt
+    /// write always fails with `BrokenPipe`.
+    const EXIT_BEFORE_STDIN: &str = "echo \"error: unknown option '--bogus'\" >&2\nexit 1";
+    const LARGE_PROMPT_BYTES: usize = 1024 * 1024;
+
+    /// The run reports the CLI's exit, not the failed prompt write.
+    fn assert_exit_error_not_stdin(error: &Error) {
+        match error {
+            Error::CommandFailed {
+                exit_code, stderr, ..
+            } => {
+                assert_eq!(*exit_code, 1);
+                assert!(stderr.contains("unknown option '--bogus'"), "{stderr}");
+            }
+            other => panic!("expected CommandFailed, got {other:?}"),
+        }
+        assert!(!error.to_string().contains("stdin"), "{error}");
+    }
+
+    #[cfg(feature = "async")]
+    #[tokio::test]
+    async fn async_stdin_prompt_reports_exit_when_child_skips_stdin() {
+        let (_dir, path) = fake_script(EXIT_BEFORE_STDIN);
+        let error =
+            run_claude_with_stdin_prompt(&client(&path), vec![], "x".repeat(LARGE_PROMPT_BYTES))
+                .await
+                .expect_err("the CLI exits 1");
+        assert_exit_error_not_stdin(&error);
+    }
+
+    #[cfg(feature = "async")]
+    #[tokio::test]
+    async fn async_stdin_prompt_with_timeout_reports_exit_when_child_skips_stdin() {
+        let (_dir, path) = fake_script(EXIT_BEFORE_STDIN);
+        let claude = Claude::builder()
+            .binary(&path)
+            .timeout(Duration::from_secs(30))
+            .build()
+            .expect("build");
+        let error = run_claude_with_stdin_prompt(&claude, vec![], "x".repeat(LARGE_PROMPT_BYTES))
+            .await
+            .expect_err("the CLI exits 1");
+        assert_exit_error_not_stdin(&error);
+    }
+
+    #[cfg(all(feature = "async", feature = "json"))]
+    #[tokio::test]
+    async fn stream_query_reports_exit_when_child_skips_stdin() {
+        let (_dir, path) = fake_script(EXIT_BEFORE_STDIN);
+        let cmd = crate::QueryCommand::new("x".repeat(LARGE_PROMPT_BYTES))
+            .prompt_via_stdin(true)
+            .output_format(crate::OutputFormat::StreamJson);
+        let error = crate::streaming::stream_query(&client(&path), &cmd, |_| {})
+            .await
+            .expect_err("the CLI exits 1");
+        assert_exit_error_not_stdin(&error);
+    }
+
+    #[cfg(feature = "sync")]
+    #[test]
+    fn sync_stdin_prompt_reports_exit_when_child_skips_stdin() {
+        let (_dir, path) = fake_script(EXIT_BEFORE_STDIN);
+        let error = run_claude_with_stdin_prompt_sync(
+            &client(&path),
+            vec![],
+            "x".repeat(LARGE_PROMPT_BYTES),
+        )
+        .expect_err("the CLI exits 1");
+        assert_exit_error_not_stdin(&error);
     }
 
     // With the process-group split opted out, dropping the future still

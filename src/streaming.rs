@@ -488,19 +488,29 @@ where
             return Ok::<_, Error>(());
         };
         use tokio::io::AsyncWriteExt;
-        stdin
-            .write_all(prompt.as_bytes())
-            .await
-            .map_err(|source| Error::Io {
-                message: "failed to write the prompt to claude stdin".to_string(),
+        // A child that exits without reading closes the pipe. That is
+        // not the run's error: drop the handle and let the exit status
+        // and stderr say why it stopped (see `exec::child_closed_stdin`).
+        match stdin.write_all(prompt.as_bytes()).await {
+            Err(e) if crate::exec::child_closed_stdin(&e) => return Ok(()),
+            Err(source) => {
+                return Err(Error::Io {
+                    message: "failed to write the prompt to claude stdin".to_string(),
+                    source,
+                    working_dir: claude.working_dir.clone(),
+                });
+            }
+            Ok(()) => {}
+        }
+        match stdin.shutdown().await {
+            Err(e) if crate::exec::child_closed_stdin(&e) => Ok(()),
+            Err(source) => Err(Error::Io {
+                message: "failed to close claude stdin".to_string(),
                 source,
                 working_dir: claude.working_dir.clone(),
-            })?;
-        stdin.shutdown().await.map_err(|source| Error::Io {
-            message: "failed to close claude stdin".to_string(),
-            source,
-            working_dir: claude.working_dir.clone(),
-        })
+            }),
+            Ok(()) => Ok(()),
+        }
     };
     // Wrap the caller's handler so the span can report how many events
     // were dispatched without the handler needing to care.
