@@ -104,6 +104,13 @@ impl ClaudeCommand for McpGetCommand {
 ///     .scope(Scope::Local)
 ///     .execute(&claude)
 ///     .await?;
+///
+/// // Start setup for a claude.ai connector
+/// let output = McpAddCommand::new("notion", "https://mcp.notion.com/mcp")
+///     .web()
+///     .execute(&claude)
+///     .await?;
+/// println!("{}", output.stdout);
 /// # Ok(())
 /// # }
 /// ```
@@ -119,6 +126,7 @@ pub struct McpAddCommand {
     callback_port: Option<u16>,
     client_id: Option<String>,
     client_secret: bool,
+    web: bool,
 }
 
 impl McpAddCommand {
@@ -136,6 +144,7 @@ impl McpAddCommand {
             callback_port: None,
             client_id: None,
             client_secret: false,
+            web: false,
         }
     }
 
@@ -194,6 +203,18 @@ impl McpAddCommand {
         self.client_secret = true;
         self
     }
+
+    /// Add the remote server as a connector on the signed-in claude.ai account.
+    ///
+    /// Use an HTTPS URL and supply only the connector name and URL. This option
+    /// requires a paid plan and Claude Code 2.1.330 or later (2.1.332 for Team
+    /// and Enterprise). Command output can include a link for the user to
+    /// finish setup in their browser.
+    #[must_use]
+    pub fn web(mut self) -> Self {
+        self.web = true;
+        self
+    }
 }
 
 impl ClaudeCommand for McpAddCommand {
@@ -234,6 +255,10 @@ impl ClaudeCommand for McpAddCommand {
 
         if self.client_secret {
             args.push("--client-secret".to_string());
+        }
+
+        if self.web {
+            args.push("--web".to_string());
         }
 
         args.push(self.name.clone());
@@ -604,6 +629,21 @@ mod tests {
                 "user",
                 "sentry",
                 "https://mcp.sentry.dev/mcp"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_mcp_add_web() {
+        let cmd = McpAddCommand::new("notion", "https://mcp.notion.com/mcp").web();
+        assert_eq!(
+            cmd.args(),
+            vec![
+                "mcp",
+                "add",
+                "--web",
+                "notion",
+                "https://mcp.notion.com/mcp"
             ]
         );
     }

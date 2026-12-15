@@ -84,9 +84,9 @@ use std::process::Command;
 
 use claude_wrapper::duplex::DuplexOptions;
 use claude_wrapper::{
-    ClaudeCommand, Effort, McpAddCommand, McpGetCommand, McpListCommand, McpRemoveCommand,
-    OutputFormat, PermissionMode, PluginInstallCommand, PluginListCommand, QueryCommand, Scope,
-    Transport,
+    ClaudeCommand, CliVersion, Effort, McpAddCommand, McpGetCommand, McpListCommand,
+    McpRemoveCommand, OutputFormat, PermissionMode, PluginInstallCommand, PluginListCommand,
+    QueryCommand, Scope, Transport,
 };
 
 /// Flags this wrapper emits that the CLI still accepts but no longer lists in
@@ -104,20 +104,24 @@ const KNOWN_HIDDEN: &[(&str, &str, &str)] = &[(
 
 /// The raw help text for `subcommand`.
 fn help_text(subcommand: &[&str]) -> String {
+    cli_output(subcommand, "--help")
+}
+
+fn cli_output(subcommand: &[&str], flag: &str) -> String {
     // `CLAUDE_CONTRACT_BIN` points the suite at a specific binary, which is how
     // a floor gets established: install several versions side by side and run
     // the real check against each rather than hand-maintaining a flag list.
     let binary = std::env::var("CLAUDE_CONTRACT_BIN").unwrap_or_else(|_| "claude".to_string());
     let mut cmd = Command::new(&binary);
     cmd.args(subcommand)
-        .arg("--help")
+        .arg(flag)
         // Same hygiene the exec layer applies, so the child does not believe it
         // is running inside another Claude Code invocation.
         .env_remove("CLAUDECODE")
         .env_remove("CLAUDE_CODE_ENTRYPOINT");
     let out = cmd
         .output()
-        .unwrap_or_else(|e| panic!("running `{binary} {} --help`: {e}", subcommand.join(" ")));
+        .unwrap_or_else(|e| panic!("running `{binary} {} {flag}`: {e}", subcommand.join(" ")));
     format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -651,6 +655,13 @@ fn mcp_family_flags_are_still_documented() {
         .client_id("cid");
     assert_flags_documented("mcp add", &["mcp", "add"], &add.args());
 
+    let version =
+        CliVersion::parse_version_output(&cli_output(&[], "--version")).expect("CLI version");
+    if version >= CliVersion::new(2, 1, 330) {
+        let web = McpAddCommand::new("n", "https://example.test/mcp").web();
+        assert_flags_documented("mcp add --web", &["mcp", "add"], &web.args());
+    }
+
     let remove = McpRemoveCommand::new("n").scope(Scope::User);
     assert_flags_documented("mcp remove", &["mcp", "remove"], &remove.args());
 }
@@ -676,7 +687,7 @@ fn root_help_is_fully_covered() {
 #[test]
 #[ignore = "requires a real claude binary"]
 fn mcp_family_help_is_fully_covered() {
-    let add: HashSet<String> = emitted_flags(
+    let mut add: HashSet<String> = emitted_flags(
         &McpAddCommand::new("n", "https://example.test/mcp")
             .transport(Transport::Http)
             .scope(Scope::User)
@@ -689,6 +700,11 @@ fn mcp_family_help_is_fully_covered() {
     )
     .into_iter()
     .collect();
+    add.extend(emitted_flags(
+        &McpAddCommand::new("n", "https://example.test/mcp")
+            .web()
+            .args(),
+    ));
     assert_help_is_covered("mcp add", &["mcp", "add"], &add);
 
     let list: HashSet<String> = emitted_flags(&McpListCommand::new().args())
