@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.14.19] - 2026-12-15
+
+### Features
+
+- *(mcp)* Support Claude.ai connectors with mcp add --web 
+
+
+
 ## [0.14.18] - 2026-12-07
 
 ### Bug Fixes
